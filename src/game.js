@@ -144,16 +144,21 @@ const audio = {
 const WORLD = {
   courseLength: 9200,      // metres to the runway threshold
   runwayX: 9200,           // runway starts here
-  runwayLength: 700,
+  runwayLength: 1000,
   ceiling: 620,            // soft ceiling (metres above sea level datum)
 };
 
 function terrainHeight(x) {
-  if (x > WORLD.runwayX - 260) {
+  const endX = WORLD.runwayX + WORLD.runwayLength;
+  if (x > WORLD.runwayX - 260 && x <= endX + 240) {
     // Blend the hills down to a flat strip for the runway.
     const t = smoothstep(WORLD.runwayX - 260, WORLD.runwayX + 40, x);
-    const hills = rawHills(x);
-    return lerp(hills, 26, t);
+    return lerp(rawHills(x), 26, t);
+  }
+  if (x > endX + 240) {
+    // Past the strip the hills rise again — overrunning ends in terrain.
+    const t = smoothstep(endX + 240, endX + 700, x);
+    return lerp(26, rawHills(x), t);
   }
   return rawHills(x);
 }
@@ -176,7 +181,13 @@ function buildGates() {
     const ground = terrainHeight(x);
     const lift = lerp(150, 62, f);                // clearance shrinks
     const swing = lerp(40, 130, f) * (noise1(i * 3.7) - 0.5) * 2;
-    const y = clamp(ground + lift + swing, ground + 46, WORLD.ceiling - 60);
+    let y = clamp(ground + lift + swing, ground + 46, WORLD.ceiling - 60);
+    // Approach funnel: the last three gates step down toward the runway so
+    // the course itself teaches the descent onto the strip.
+    if (i >= count - 3) {
+      const cap = ground + (84 - (i - (count - 3)) * 19);
+      y = Math.min(y, cap);
+    }
     const r = lerp(46, 30, f);                    // ring radius shrinks
     gates.push({ x, y, r, passed: false, scored: false, flash: 0 });
   }
@@ -216,7 +227,7 @@ const game = {
   state: STATE.TITLE,
   time: 0,            // seconds in current run
   score: 0,
-  best: Number(localStorage.getItem("skyline-best") || 0),
+  best: (() => { try { return Number(localStorage.getItem("skyline-best") || 0); } catch (e) { return 0; } })(),
   gatesHit: 0,
   shake: 0,
   message: "", messageT: 0,
@@ -248,9 +259,9 @@ function resetRun() {
   particles = [];
   plane.x = 40;
   plane.y = terrainHeight(40) + 120;
-  plane.vx = 26; plane.vy = 0;
+  plane.vx = 34; plane.vy = 0;
   plane.pitch = 0.04;
-  plane.throttle = 0.55;
+  plane.throttle = 0.6;
   plane.boostHeat = 0;
   plane.stalled = false;
   plane.onGround = false;
@@ -320,7 +331,7 @@ const FM = {
   gravity: 9.8,
   maxThrust: 15.5,       // m/s^2 at full throttle
   boostThrust: 7.0,      // extra while boosting (and cool)
-  liftCoef: 0.0038,      // lift accel per (m/s)^2 of airspeed
+  liftCoef: 0.0062,      // lift accel per (m/s)^2 of airspeed
   stallSpeed: 17,        // below this, lift fades fast
   dragCoef: 0.0016,
   pitchRate: 1.55,       // rad/s the nose chases the stick
@@ -368,11 +379,20 @@ function stepPlane(dt) {
   const wasStalled = p.stalled;
   p.stalled = stallFactor < 0.45 && speed > 4;
   const lift = FM.liftCoef * speed * speed * stallFactor;
-  ax += -Math.sin(p.pitch) * lift * 0.35;        // slight induced curve
-  ay += Math.cos(p.pitch) * lift;
+  // Lift acts perpendicular to the flight path, so it bends the path but
+  // does no work: climbing bleeds speed, diving gains it. (Applying lift
+  // vertically instead would invent energy in a climb — a free ride.)
+  if (speed > 0.01) {
+    ax += (-relVy / speed) * lift;
+    ay += (relVx / speed) * lift;
+  }
 
-  // Drag opposes motion through the air.
-  const drag = FM.dragCoef * speed * speed * (p.stalled ? 2.1 : 1);
+  // Drag opposes motion through the air. Low and slow, the fixed gear and
+  // the plane's dirty configuration add drag — this is what lets a pilot
+  // actually bleed speed on final approach instead of floating forever.
+  const agl = p.y - terrainHeight(p.x);
+  const gearDrag = agl < 70 ? 1.85 : 1.0;
+  const drag = FM.dragCoef * speed * speed * (p.stalled ? 2.1 : 1) * gearDrag;
   if (speed > 0.01) {
     ax += -(relVx / speed) * drag;
     ay += -(relVy / speed) * drag;
@@ -380,9 +400,25 @@ function stepPlane(dt) {
 
   ay -= FM.gravity;
 
-  // Stall behaviour: nose drops, plane mushily sinks, shake warns the pilot.
+  // Lift bends the flight path toward where the nose points: pitch up and
+  // speed trades for climb, pitch down and the path dives and speed builds.
+  // This coupling is what makes the plane feel flown rather than moved.
+  if (speed > 6) {
+    let dAng = p.pitch - flightAngle;
+    while (dAng > Math.PI) dAng -= TAU;
+    while (dAng < -Math.PI) dAng += TAU;
+    const turn = clamp(dAng, -1, 1) * clamp(lift * 0.06, 0, 1.7) * stallFactor * dt;
+    const cosT = Math.cos(turn), sinT = Math.sin(turn);
+    const nvx = p.vx * cosT - p.vy * sinT;
+    const nvy = p.vx * sinT + p.vy * cosT;
+    p.vx = nvx; p.vy = nvy;
+  }
+
+  // Stall behaviour: the nose drops on its own (inherent stability) faster
+  // than the stick can hold it up, so a stall breaks into a dive, speed
+  // rebuilds, and the wing starts working again. Sink + shake warn first.
   if (p.stalled) {
-    p.pitch = lerp(p.pitch, -0.18, dt * 1.6);
+    p.pitch = lerp(p.pitch, -0.22, dt * 3.4);
     game.shake = Math.max(game.shake, 0.18);
     if (!wasStalled) audio.warn();
   }
@@ -421,25 +457,27 @@ function handleGround(dt) {
   const p = plane;
   const ground = terrainHeight(p.x);
   const wheelY = p.y - 7; // landing gear hangs below the fuselage centre
-  if (wheelY > ground) { p.onGround = false; return; }
+  if (wheelY > ground + 0.6) { p.onGround = false; return; }
 
-  const onRunway = p.x >= WORLD.runwayX && p.x <= WORLD.runwayX + WORLD.runwayLength;
+  // The paved apron just before the threshold counts as runway: it looks
+  // like pavement, so touching down a few metres short must not be fatal.
+  const onRunway = p.x >= WORLD.runwayX - 120 && p.x <= WORLD.runwayX + WORLD.runwayLength;
   const sink = -p.vy;
   const speed = Math.hypot(p.vx, p.vy);
 
-  if (onRunway && p.vx > 4 && sink < 4.2 && Math.abs(p.pitch) < 0.30) {
+  if (onRunway && sink < 5.0 && Math.abs(p.pitch) < 0.30) {
     // Rolling on the strip.
     p.onGround = true;
     p.y = ground + 7;
     p.vy = 0;
     p.pitch = lerp(p.pitch, 0, dt * 4);
-    p.vx = Math.max(0, p.vx - dt * (2.2 + (p.throttle < 0.15 ? 5.5 : 0)));
+    p.vx = Math.max(0, p.vx - dt * (2.2 + (p.throttle < 0.25 ? 5.5 : 0)));
     burst(p.x - 10, ground + 2, 1, "210,200,180", 12, 0.5, 2.2);
     if (p.vx <= 0.4) finishLanding();
     if (p.x > WORLD.runwayX + WORLD.runwayLength - 30 && p.vx > 6) {
       crash("You ran off the end of the runway.");
     }
-  } else if (onRunway && sink >= 4.2) {
+  } else if (onRunway && sink >= 5.0) {
     crash("Hard arrival — the gear collapsed.");
   } else if (onRunway && Math.abs(p.pitch) >= 0.30) {
     crash("You struck the runway nose-first.");
@@ -546,13 +584,10 @@ function updateCamera(dt) {
   cam.y = lerp(cam.y, cam.ty, k);
 }
 
-function w2sX(wx) { return (wx - cam.x) * PX_PER_M; }
-function w2sY(wy) { return viewH * dpr * 0.58 - (wy - cam.y) * PX_PER_M * dpr / dpr * dpr; }
-
-/* NOTE: w2sY above is written in device pixels; simpler helpers below use
- * a transform instead. The world is drawn inside ctx.save() with the
- * camera transform applied, so drawing code works in screen pixels of the
- * CSS-sized canvas and the ctx is pre-scaled by dpr. */
+/* World drawing works in CSS pixels: render() pre-scales the context by
+ * the device pixel ratio, and each draw routine converts world metres to
+ * screen pixels with (world - camera) * PX_PER_M horizontally and the
+ * horizon line at viewH * 0.58 vertically. */
 
 function drawSky() {
   // Vertical gradient that warms near the ground and deepens with altitude.
@@ -589,20 +624,17 @@ function drawCloudShape(c, sx, sy) {
 }
 
 function drawClouds(layer) {
+  // Parallax: a layer's effective camera is the real camera scaled by its
+  // depth factor, so far clouds crawl and near clouds sweep past.
   const par = [0.25, 0.5, 0.8][layer];
+  const camX = cam.x * par, camY = cam.y * par;
   for (const c of clouds) {
     if (c.layer !== layer) continue;
     const wx = c.x + game.time * c.drift;
-    const sx = (wx - cam.x * par - (1 - par) * 0) * PX_PER_M - ((1 - par) * cam.x * PX_PER_M) * 0;
-    // Parallax: nearer layers track the camera more closely.
-    const px = (wx - cam.x * par) * PX_PER_M - cam.x * (1 - par) * PX_PER_M * 0 + viewW * (1 - par) * 0;
-    const screenX = (wx - cam.x) * PX_PER_M + (1 - par) * cam.x * PX_PER_M - (1 - par) * cam.x * PX_PER_M + ((wx - cam.x * par) - (wx - cam.x)) * 0 + ( (wx - cam.x) + (cam.x - cam.x * par) - (wx - cam.x) ) * PX_PER_M * 0 + ((wx - cam.x) * PX_PER_M) * par + (wx - cam.x) * PX_PER_M * (1 - par);
-    void sx; void px; void screenX;
-    const X = (wx - cam.x * par) * PX_PER_M - (cam.x * (1 - par)) * PX_PER_M + cam.x * (1 - par) * PX_PER_M - cam.x * (1 - par) * PX_PER_M;
-    const finalX = (wx - cam.x) * PX_PER_M + (cam.x * (1 - par)) * PX_PER_M;
-    const Y = viewH * 0.58 - (c.y - cam.y * par - cam.y * (1 - par)) * PX_PER_M;
-    void X;
-    drawCloudShape(c, finalX, Y + Math.sin(game.time * 0.3 + c.x) * 2);
+    const X = (wx - camX) * PX_PER_M;
+    const Y = viewH * 0.58 - (c.y - camY) * PX_PER_M;
+    if (X < -260 || X > viewW + 260) continue;
+    drawCloudShape(c, X, Y + Math.sin(game.time * 0.3 + c.x) * 2);
   }
 }
 
@@ -673,7 +705,7 @@ function drawTerrain() {
 }
 
 function drawRunway() {
-  const x0 = WORLD.runwayX, x1 = WORLD.runwayX + WORLD.runwayLength;
+  const x0 = WORLD.runwayX - 120, x1 = WORLD.runwayX + WORLD.runwayLength;
   const sx0 = (x0 - cam.x) * PX_PER_M, sx1 = (x1 - cam.x) * PX_PER_M;
   if (sx1 < -50 || sx0 > viewW + 50) return;
   const gy = terrainHeight(x0 + 10);
@@ -1106,13 +1138,6 @@ function frame(ts) {
     if (game.state === STATE.PLAY) game.state = STATE.PAUSED;
     else if (game.state === STATE.PAUSED) game.state = STATE.PLAY;
   }
-  canvas.addEventListener("pointerdown", () => {
-    audio.unlock();
-    if (game.state === STATE.TITLE || game.state === STATE.CRASHED || game.state === STATE.LANDED) {
-      resetRun(); game.state = STATE.PLAY;
-    }
-  }, { once: false });
-
   if (game.state === STATE.PLAY) {
     game.time += dt;
     stepPlane(dt);
@@ -1133,6 +1158,15 @@ function frame(ts) {
   updateCamera(dt);
   render();
 }
+
+// Tap / click to start from the title and end screens (registered once).
+canvas.addEventListener("pointerdown", () => {
+  audio.unlock();
+  if (game.state === STATE.TITLE || game.state === STATE.CRASHED || game.state === STATE.LANDED) {
+    resetRun();
+    game.state = STATE.PLAY;
+  }
+});
 
 resetRun();
 game.state = STATE.TITLE;
