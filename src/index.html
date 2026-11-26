@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Skyline Runner — a little flight game</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="stage">
+    <canvas id="game" width="960" height="540"></canvas>
+
+    <!-- Touch controls (shown only on coarse pointers, see style.css) -->
+    <div id="touch" aria-hidden="true">
+      <div class="tcluster left">
+        <button class="tbtn" data-key="pitchUp">▲</button>
+        <button class="tbtn" data-key="pitchDown">▼</button>
+      </div>
+      <div class="tcluster right">
+        <button class="tbtn" data-key="thrDown">−</button>
+        <button class="tbtn wide" data-key="boost">BOOST</button>
+        <button class="tbtn" data-key="thrUp">+</button>
+      </div>
+    </div>
+  </div>
+  <script src="game.js"></script>
+</body>
+</html>

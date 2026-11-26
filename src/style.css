@@ -1,0 +1,84 @@
+/* Skyline Runner — page chrome. All in-game art is drawn on the canvas. */
+
+:root {
+  --ink: #0d1b2a;
+  --paper: #f4f7fb;
+  --accent: #ffb703;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: #081120 radial-gradient(120% 90% at 50% 0%, #12283f 0%, #081120 60%);
+  font-family: "Avenir Next", "Segoe UI", system-ui, -apple-system, sans-serif;
+  color: var(--paper);
+  overflow: hidden;
+}
+
+#stage {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+canvas#game {
+  display: block;
+  border-radius: 10px;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.07);
+  background: #79a6d2;
+  touch-action: none;
+}
+
+/* --- touch controls ---------------------------------------------------- */
+
+#touch {
+  position: absolute;
+  inset: auto 0 0 0;
+  display: none;
+  justify-content: space-between;
+  padding: 0 14px 16px;
+  pointer-events: none;
+}
+
+@media (pointer: coarse) {
+  #touch { display: flex; }
+}
+
+.tcluster {
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
+  pointer-events: auto;
+}
+
+.tbtn {
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(13, 27, 42, 0.55);
+  color: var(--paper);
+  font-size: 20px;
+  font-weight: 700;
+  backdrop-filter: blur(3px);
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  touch-action: none;
+}
+
+.tbtn.wide {
+  width: 84px;
+  border-radius: 29px;
+  font-size: 13px;
+  letter-spacing: 1px;
+  color: var(--ink);
+  background: var(--accent);
+  border-color: transparent;
+}
+
+.tbtn.active { filter: brightness(1.5); }
